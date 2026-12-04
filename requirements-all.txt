@@ -1,0 +1,5 @@
+# Same ten direct dependency pins as the previous requirements.txt.
+-r requirements.txt
+-r requirements-charts.txt
+-r requirements-mysql.txt
+-r requirements-image.txt

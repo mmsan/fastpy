@@ -1,0 +1,2 @@
+# 相对于项目根目录的标准 Python venv.
+env: .venv

@@ -1,0 +1,5 @@
+# Optional bundled chart commands; preserve the previously pinned versions.
+numpy==1.25.1
+matplotlib==3.7.2
+pandas==2.0.3
+Pillow==10.0.0

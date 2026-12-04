@@ -1,0 +1,17 @@
+syntax = "proto3";
+package fastGrpc;
+
+message Request {
+  string data = 1;
+}
+message RequestCommon {
+  string topic = 1;
+  string data = 2;
+}
+
+message Response {
+  bool ok=1;
+  string data=2;
+}
+
+

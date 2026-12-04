@@ -1,0 +1,4 @@
+# Optional image packages for user-authored scripts; no bundled command requires OpenCV.
+numpy==1.25.1
+opencv-python==4.8.0.74
+Pillow==10.0.0

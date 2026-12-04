@@ -1,0 +1,10 @@
+# Local example only. Supply credentials locally before using a cloud API.
+baidu:
+  ocr:
+    APP_ID: ""
+    API_KEY: ""
+    SECRET_KEY: ""
+  asr:
+    APP_ID: ""
+    API_KEY: ""
+    SECRET_KEY: ""
