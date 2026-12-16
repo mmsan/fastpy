@@ -79,10 +79,14 @@ class OptionalDependencyTests(unittest.TestCase):
                 with self.assertRaises(ModuleNotFoundError) as result:
                     sql.run_sql()
                 self.assertIn('requirements-mysql.txt', str(result.exception))
-                demo = load_module('cmd/demo.py', 'fixture_demo')
-                self.assertIsNone(demo.main(None))
-                self.assertIsNone(demo.name)
-                self.assertEqual(demo.size, 3)
+                facade = types.SimpleNamespace(re=re, show=mock.Mock())
+                with mock.patch.object(builtins, 'f', facade, create=True):
+                    demo = load_module('cmd/demo.py', 'fixture_demo')
+                    self.assertNotIn('f', vars(demo))
+                    demo.main(None)
+                    demo.main('  hello   world  ')
+                    self.assertEqual(facade.show.call_args_list, [
+                        mock.call('Hello, FastPy!'), mock.call('hello world')])
         finally:
             sys.meta_path.remove(blocker)
 
@@ -110,6 +114,10 @@ class OptionalDependencyTests(unittest.TestCase):
                     mock.patch('sqlite3.connect', side_effect=forbidden):
                 spec.loader.exec_module(module)
                 self.assertEqual(module.toObj({'value': 3}).value, 3)
+                msg = module.toObj({'arguments': '3 5 8', 'ds': {'0': '三'}, 'args': [{'a-b': 5}]})
+                self.assertEqual(msg.arguments, '3 5 8')
+                self.assertEqual(vars(msg.ds)['0'], '三')
+                self.assertEqual(vars(msg.args[0])['a-b'], 5)
                 self.assertEqual(module.normalizeLocale('zh_CN'), 'zh-CN')
                 self.assertFalse(OPTIONAL.intersection(sys.modules))
         finally:

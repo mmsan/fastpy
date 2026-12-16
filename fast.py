@@ -1,3 +1,4 @@
+import builtins
 import f
 
 import pydash as _
@@ -20,6 +21,9 @@ from utils.open_service_auth import auth as _runtime_auth
 from utils.message_bus import message_bus as _runtime_message_bus
 
 from states import Clipboard
+
+# Make f available during script imports, including nested helper modules.
+builtins.f = f
 
 
 def handle_exception(exc_type, exc_value, exc_traceback):

@@ -1,16 +1,7 @@
-'''demo'''
-
-
-import f
-
-
-
-name = None
-size = 3
+### demo
 
 
 def main(arg):
-    
-    a = True
-    if False :
-        f.re.sub(r'(?P<sss>sss)', '\g<sss>', ss)
+    """用全局 f 整理空白并显示结果。"""
+    text = f.re.sub(r'\s+', ' ', (arg or '').strip())
+    f.show(text or 'Hello, FastPy!')

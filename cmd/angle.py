@@ -1,8 +1,8 @@
-'''三角函数 (图)'''
+### 三角函数 (图)
 # [arg]: sin | cos | tan
-import f
 
 
+from utils.chart_process import show_chart
 from utils.optional_dependencies import optional_module_attribute as _optional_module_attribute
 
 
@@ -19,13 +19,27 @@ def __dir__():
 
 
 def __getattr__(name):
+    if name == 'f':
+        import f
+        return f
     return _optional_module_attribute(globals(), _OPTIONAL_MODULES, name,
                                      'requirements-charts.txt', '三角函数图')
 
 
 def main(arg):
+    """Validate dependencies before starting a standalone chart window."""
     for alias in _OPTIONAL_MODULES:
         __getattr__(alias)
+    names = (arg or '').lower().replace('|', ' ').replace(',', ' ').split()
+    if any(name not in ('sin', 'cos', 'tan') for name in names):
+        import f
+        f.error('请输入 sin、cos 或 tan', isShow=True)
+        return
+    show_chart(__file__, names)
+
+
+def _draw(arg):
+    """Render the chart on the GUI thread."""
     # x = np.arange(0, 2 * np.pi, 0.01)
     x = np.linspace(-np.pi, np.pi, 256, endpoint=True)
 
@@ -49,7 +63,6 @@ def main(arg):
     ax.yaxis.set_ticks_position('left')
     ax.spines['left'].set_position(('data', 0))
 
-    i = 1
     if not arg:
         y = np.sin(x)
         y2 = np.cos(x)
@@ -83,15 +96,9 @@ def main(arg):
                      fontsize=13,
                      arrowprops=dict(arrowstyle="->", connectionstyle="arc3,rad=.2"))
     else:
-        args = f.re.findall(r'\b[A-Za-z]+\b', arg)
-        for e in args:
-            try:
-                exec('i += 1')
-                exec(f'y{i} = np.{e}(x)')
-                exec(f'plt.plot(x, y{i}, label=r\'$y={e}(x)$\')')
-            except:
-                pass
+        functions = {'sin': np.sin, 'cos': np.cos, 'tan': np.tan}
+        for key in arg:
+            plt.plot(x, functions[key](x), label=f'$y={key}(x)$')
 
     plt.legend(loc='upper left')
-
     plt.show()

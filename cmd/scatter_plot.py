@@ -1,11 +1,11 @@
-'''散点图'''
-
-import f
-
-# !pip install brewer2mpl
-import warnings; warnings.filterwarnings(action='once')
+### 散点图
 
 
+import warnings
+
+
+from pathlib import Path
+from utils.chart_process import show_chart
 from utils.optional_dependencies import optional_module_attribute as _optional_module_attribute
 
 
@@ -22,16 +22,24 @@ def __dir__():
 
 
 def __getattr__(name):
+    if name == 'f':
+        import f
+        return f
     return _optional_module_attribute(globals(), _OPTIONAL_MODULES, name,
                                      'requirements-charts.txt', '散点图')
 
 
 def main(arg):
+    """Validate dependencies before starting a standalone chart window."""
     for alias in _OPTIONAL_MODULES:
         __getattr__(alias)
-    plt.figure(num='散点图 [autoClose]')
+    show_chart(__file__, arg)
+
+
+def _draw(arg):
+    """Render the chart on the GUI thread."""
     # Import dataset
-    midwest = pd.read_csv(f.path.dirname(__file__) + '/midwest_filter.csv')
+    midwest = pd.read_csv(Path(__file__).with_name('midwest_filter.csv'))
 
     # Prepare Data
     # Create as many colors as there are unique midwest['category']
@@ -39,13 +47,12 @@ def main(arg):
     colors = [plt.cm.tab10(i/float(len(categories)-1)) for i in range(len(categories))]
 
     # Draw Plot for Each Category
-    plt.figure(figsize=(16, 10), dpi= 80, facecolor='w', edgecolor='k')
+    plt.figure(num='散点图 [autoClose]', figsize=(16, 10), dpi= 80, facecolor='w', edgecolor='k')
 
     for i, category in enumerate(categories):
         plt.scatter('area', 'poptotal',
                     data=midwest.loc[midwest.category==category, :],
-                    s=20, cmap=colors[i], label=str(category))
-        # "c=" 修改为 "cmap="，Python数据之道 备注
+                    s=20, color=colors[i], label=str(category))
 
     # Decorations
     plt.gca().set(xlim=(0.0, 0.1), ylim=(0, 90000),

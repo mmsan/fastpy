@@ -1,5 +1,7 @@
 # FastPy
 
+FastPy 启动后，命令、剪贴板脚本和它们导入的模块都可以直接使用全局 `f`，例如 `f.show("Hello")`。已有的 `import f` 仍然有效。独立启动的 Python 进程仍需自行导入。
+
 [FastGoTo 官网](https://fastgoto.com) · [配置 Python 环境](#环境准备与启动)
 
 下面说明如何准备 Python 环境并在 FastGoTo 中启用本项目。

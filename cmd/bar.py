@@ -1,10 +1,10 @@
-'''柱状图'''
+### 柱状图
 # arg: xx10 yy20 ...
 #      xx 10 yy 20 ...
 #      xx yy 10 20 ...
-import f
 
 
+from utils.chart_process import show_chart, chart_values
 from utils.optional_dependencies import optional_module_attribute as _optional_module_attribute
 
 
@@ -21,48 +21,31 @@ def __dir__():
 
 
 def __getattr__(name):
+    if name == 'f':
+        import f
+        return f
     return _optional_module_attribute(globals(), _OPTIONAL_MODULES, name,
                                      'requirements-charts.txt', '柱状图')
 
 
 def main(arg):
-  for alias in _OPTIONAL_MODULES:
-    __getattr__(alias)
-  plt.figure(num='柱状图 [autoClose]')
-  plt.rcParams['font.sans-serif'] = ['SimHei']  # 正常显示中文
-  
-  if not arg:
-    f.error('参数不能为空', isShow=True)
-    return
-    
-  keys = []
-  
-  def replaceFun(match):
-    keys.append(f.re.sub(r'(^[\'"]|[\'"]$)', '', match.group(0)))
-    return ' '
-  
-  arg = f.re.sub(r'(\b[A-Za-z\u4e00-\u9fa5]+|[\'"].+?[\'"])', replaceFun, arg)
-  values = f.re.findall(r'(?<![\'"][(\-)?\d+(\.\d+)?])[(\-)?\d+(\.\d+)?]+\b', arg)
-  
-  x = keys
-  y = []
-  
-  i = 0
-  for e in values:
-    if '.' in e:
-      y.append(float(e))
-    else:
-      y.append(int(e))
-    if len(y) > len(x):
-      i += 1
-      x.append(f'未知{i}')
-  
-  if len(x) > len(y):
-    for i in range(len(x) - len(y)):
-      y.append(0)
-  
-  plt.bar(x, y)
-  for x, y in zip(x, y):  # zip指把x，y结合为一个整体，一次可以读取一个x和一个y
-    plt.text(x, y, y, ha='center', va='bottom')  # 指字体在中间和柱最顶的顶部
-  
-  plt.show()
+    """Validate dependencies before starting a standalone chart window."""
+    for alias in _OPTIONAL_MODULES:
+        __getattr__(alias)
+    try:
+        labels, values = chart_values(arg)
+    except ValueError as error:
+        import f
+        f.error(str(error), isShow=True)
+        return
+    show_chart(__file__, labels, values)
+
+
+def _draw(labels, values):
+    """Render the validated series on the GUI thread."""
+    plt.rcParams['font.sans-serif'] = ['SimHei']
+    plt.figure(num='柱状图 [autoClose]')
+    plt.bar(labels, values)
+    for label, value in zip(labels, values):
+        plt.text(label, value, value, ha='center', va='bottom')
+    plt.show()

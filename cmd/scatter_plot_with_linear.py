@@ -1,15 +1,16 @@
-'''带线性回归最佳拟合线 散点图'''
+### 带线性回归最佳拟合线 散点图
 
-# !pip install brewer2mpl
-import warnings; warnings.filterwarnings(action='once')
+import warnings
 
 
+from pathlib import Path
+from utils.chart_process import show_chart
 from utils.optional_dependencies import optional_module_attribute as _optional_module_attribute
 
 
 __all__ = ['pd', 'plt', 'warnings', 'main']
 
-_OPTIONAL_MODULES = {'pd': 'pandas', 'plt': 'matplotlib.pyplot'}
+_OPTIONAL_MODULES = {'np': 'numpy', 'pd': 'pandas', 'plt': 'matplotlib.pyplot'}
 # Match ordinary imports when importlib.reload reuses the module namespace.
 for _alias in _OPTIONAL_MODULES:
     globals().pop(_alias, None)
@@ -25,22 +26,24 @@ def __getattr__(name):
 
 
 def main(arg):
+    """Validate dependencies before starting a standalone chart window."""
     for alias in _OPTIONAL_MODULES:
         __getattr__(alias)
+    show_chart(__file__, arg)
+
+
+def _draw(arg):
+    """Render the chart on the GUI thread."""
     plt.figure(num='带线性回归最佳拟合线的散点图 [autoClose]')
-    import warnings; warnings.simplefilter('ignore')
-
-    # Import Data
-    df = pd.read_csv("https://raw.githubusercontent.com/selva86/datasets/master/mpg_ggplot2.csv")
-    df_select = df.loc[df.cyl.isin([4,8]), :]
-
-    # Plot
-    # sns.set_style("white")
-    # gridobj = sns.lmplot(x="displ", y="hwy", hue="cyl", data=df_select,
-    #                      height=7, aspect=1.6, robust=True, palette='tab10',
-    #                      scatter_kws=dict(s=60, linewidths=.7, edgecolors='black'))
-    #
-    # # Decorations
-    # gridobj.set(xlim=(0.5, 7.5), ylim=(0, 50))
-    plt.title("Scatterplot with line of best fit grouped by number of cylinders", fontsize=20)
+    df = pd.read_csv(Path(__file__).with_name('mpg_ggplot2.csv'))
+    for cylinders in (4, 8):
+        group = df.loc[df.cyl == cylinders]
+        x, y = group.displ, group.hwy
+        points = plt.scatter(x, y, label=f'{cylinders} cylinders', alpha=0.7)
+        limits = np.array([x.min(), x.max()])
+        plt.plot(limits, np.polyval(np.polyfit(x, y, 1), limits), color=points.get_facecolor()[0])
+    plt.xlabel('displ')
+    plt.ylabel('hwy')
+    plt.legend()
+    plt.title('Highway mileage by engine displacement')
     plt.show()

@@ -1,9 +1,10 @@
-'''堆叠 直方图 柱状图'''
+### 堆叠 直方图 柱状图
 
-# !pip install brewer2mpl
-import warnings; warnings.filterwarnings(action='once')
+import warnings
 
 
+from pathlib import Path
+from utils.chart_process import show_chart
 from utils.optional_dependencies import optional_module_attribute as _optional_module_attribute
 
 
@@ -25,10 +26,16 @@ def __getattr__(name):
 
 
 def main(arg):
+    """Validate dependencies before starting a standalone chart window."""
     for alias in _OPTIONAL_MODULES:
         __getattr__(alias)
+    show_chart(__file__, arg)
+
+
+def _draw(arg):
+    """Render the chart on the GUI thread."""
     # Import Data
-    df = pd.read_csv("https://github.com/selva86/datasets/raw/master/mpg_ggplot2.csv")
+    df = pd.read_csv(Path(__file__).with_name('mpg_ggplot2.csv'))
 
     # Prepare data
     x_var = 'displ'

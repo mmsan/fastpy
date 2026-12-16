@@ -192,19 +192,13 @@ def toObj(dic):
     属性访问: dict.get('xxx') ➞ obj.xxx
     '''
     o = Obj()
-    for k, v in dic.items():
-        if isinstance(v, dict):
-            exec(f'o.{k} = toObj(v)')
-        elif isinstance(v, list):
-            exec(f'o.{k} = []')
-            for e in v:
-                if isinstance(e, dict):
-                    exec(f'o.{k}.append(toObj(e))')
-                else:
-                    exec(f'o.{k}.append(e)')
-        else:
-            exec(f'o.{k} = v')
-    
+    for key, value in dic.items():
+        if isinstance(value, dict):
+            value = toObj(value)
+        elif isinstance(value, list):
+            value = [toObj(item) if isinstance(item, dict) else item for item in value]
+        # Host dictionaries such as ds have numeric JSON keys.
+        vars(o)[str(key)] = value
     return o
 
 

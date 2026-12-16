@@ -40,7 +40,10 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def run_sql():
+def run_sql(args=None):
+    """Accept the bridge's empty payload for this fixed example."""
+    if args is not None:
+        raise ValueError('run_sql 不接受自定义参数')
     pymysql = _load_mysql()
     # Connect to the database
     connection = pymysql.connect(host='',
@@ -58,6 +61,7 @@ def run_sql():
         # connection is not autocommit by default. So you must commit to save
         # your changes.
         connection.commit()
+    return {"ok": True}
 
 
 
