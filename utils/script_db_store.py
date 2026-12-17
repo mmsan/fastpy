@@ -1,7 +1,8 @@
 """Scoped Redis-style SQLite store with the JavaScript script-store wire schema.
 
-This module never imports f/local_data, reads legacy tables, or opens a runtime
-DB at import. Every write uses BEGIN IMMEDIATE; expiry reads are observational.
+Script-owned payloads use typed shared tables with explicit ownership, distinct
+from unscoped data. Every write uses BEGIN IMMEDIATE. Reads retain one snapshot
+across the metadata and payload queries and do not mutate expired entries.
 """
 import contextvars
 import inspect
@@ -25,7 +26,34 @@ _SCHEMA = (
     'CREATE TABLE IF NOT EXISTS script_store_revisions ('
     'script_id TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(script_id,name))',
 )
+_TABLES = {
+    'string': 'store_strings', 'hash': 'store_hashes', 'list': 'store_lists',
+    'set': 'store_sets', 'zset': 'store_sorted_sets',
+}
+_PAYLOAD_SCHEMA = {
+    'store_keys': 'name TEXT PRIMARY KEY,type TEXT NOT NULL,expires_at INTEGER',
+    'store_strings': 'name TEXT PRIMARY KEY,value BLOB',
+    'store_hashes': 'name TEXT NOT NULL,field TEXT NOT NULL,value TEXT,PRIMARY KEY(name,field)',
+    'store_lists': 'name TEXT NOT NULL,position INTEGER NOT NULL,value TEXT,PRIMARY KEY(name,position)',
+    'store_sets': 'name TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(name,value)',
+    'store_sorted_sets': 'name TEXT NOT NULL,value TEXT NOT NULL,score REAL NOT NULL,PRIMARY KEY(name,value)',
+}
 _UNSET = object()
+
+
+def _ensure_payload_schema(database):
+    """Upgrade existing shared tables without assigning an owner to global rows."""
+    for table, definition in _PAYLOAD_SCHEMA.items():
+        database.execute(f'CREATE TABLE IF NOT EXISTS {table} ({definition})')
+        if not any(row[1] == 'script_id' for row in database.execute(f'PRAGMA table_info({table})')):
+            database.execute(f'ALTER TABLE {table} ADD COLUMN script_id TEXT')
+        database.execute(f'CREATE INDEX IF NOT EXISTS {table}_script_name ON {table}(script_id,name) '
+                         'WHERE script_id IS NOT NULL')
+    deletes = ''.join(f"DELETE FROM {table} WHERE script_id=OLD.script_id "
+                      "AND name='script:'||OLD.script_id||':'||OLD.name;" for table in _PAYLOAD_SCHEMA)
+    database.execute("CREATE TRIGGER IF NOT EXISTS script_payload_delete AFTER DELETE ON script_store_records "
+                     "WHEN OLD.script_id<>'' AND OLD.value='null' BEGIN " + deletes + " END")
+
 
 
 class ScriptStorageError(RuntimeError):
@@ -213,15 +241,16 @@ class ScriptDbStore:
                     try:
                         for statement in _SCHEMA:
                             database.execute(statement)
+                        if self.script_id:
+                            _ensure_payload_schema(database)
                         database.commit()
                     except BaseException:
                         database.rollback()
                         raise
                     if not owned:
                         self._initialized_connection = database
-                if write:
-                    database.execute('BEGIN IMMEDIATE')
-                    begun = True
+                database.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+                begun = True
                 token = self._active.set((threading.get_ident(), database))
                 yield database
                 if begun:
@@ -235,6 +264,59 @@ class ScriptDbStore:
                     self._active.reset(token)
                 if owned:
                     database.close()
+
+    def _location(self, name):
+        """The UUID in the physical name preserves the existing global primary keys."""
+        return self.script_id, f'script:{self.script_id}:{_text(name)}'
+
+    def _require_payload(self, database, name, kind):
+        """Reject missing or mismatched markers instead of returning an empty collection."""
+        location = self._location(name)
+        key = database.execute('SELECT type,expires_at FROM store_keys WHERE script_id=? AND name=?', location).fetchone()
+        if kind not in _TABLES or not key or key[0] != kind or key[1] is not None:
+            raise ScriptStorageError('FAST_STORAGE_CORRUPT', f'Invalid scoped key: {_text(name)}')
+        return location
+
+    def _payload(self, database, name, kind):
+        """Decode only the requested owner's rows, preserving Redis ordering."""
+        location = self._require_payload(database, name, kind)
+        if kind == 'string':
+            row = database.execute('SELECT value FROM store_strings WHERE script_id=? AND name=?', location).fetchone()
+            return row[0] if row else None
+        if kind == 'hash':
+            return dict(database.execute('SELECT field,value FROM store_hashes WHERE script_id=? AND name=? '
+                                         'ORDER BY field', location))
+        if kind == 'zset':
+            return [list(row) for row in database.execute('SELECT value,score FROM store_sorted_sets '
+                                                         'WHERE script_id=? AND name=? ORDER BY score,value', location)]
+        order = 'position' if kind == 'list' else 'value'
+        return [row[0] for row in database.execute(f'SELECT value FROM {_TABLES[kind]} '
+                                                  f'WHERE script_id=? AND name=? ORDER BY {order}', location)]
+
+    def _replace_payload(self, database, name, kind, value):
+        """Replace a payload under the same write lease as its revision and metadata."""
+        location = self._location(name)
+        previous = self._raw(database, name)
+        if previous and previous[1] == 'null':
+            self._require_payload(database, name, previous[0])
+            database.execute(f'DELETE FROM {_TABLES[previous[0]]} WHERE script_id=? AND name=?', location)
+            database.execute('UPDATE store_keys SET type=? WHERE script_id=? AND name=?', (kind, *location))
+        else:
+            # Do not take over a physical name already used by a legacy/global caller.
+            if any(database.execute(f'SELECT 1 FROM {table} WHERE name=? LIMIT 1', (location[1],)).fetchone()
+                   for table in _PAYLOAD_SCHEMA):
+                raise ScriptStorageError('FAST_STORAGE_CONFLICT', f'Physical key collision: {_text(name)}')
+            database.execute('INSERT INTO store_keys(script_id,name,type,expires_at) VALUES(?,?,?,NULL)', (*location, kind))
+        if kind == 'string':
+            database.execute('INSERT INTO store_strings(script_id,name,value) VALUES(?,?,?)', (*location, value))
+        elif kind == 'set':
+            database.executemany('INSERT INTO store_sets(script_id,name,value) VALUES(?,?,?)',
+                                 ((*location, item) for item in value))
+        else:
+            columns = {'hash': 'field,value', 'list': 'position,value', 'zset': 'value,score'}[kind]
+            pairs = value.items() if kind == 'hash' else enumerate(value) if kind == 'list' else value
+            database.executemany(f'INSERT INTO {_TABLES[kind]}(script_id,name,{columns}) VALUES(?,?,?,?)',
+                                 ((*location, first, second) for first, second in pairs))
 
     def _raw(self, database, name):
         return database.execute('SELECT type,value,expires_at,revision FROM script_store_records '
@@ -250,7 +332,7 @@ class ScriptDbStore:
             return None
         kind, payload, expires, revision = raw
         try:
-            value = json.loads(payload)
+            value = self._payload(database, name, kind) if self.script_id and payload == 'null' else json.loads(payload)
         except (TypeError, ValueError) as error:
             raise ScriptStorageError('FAST_STORAGE_CORRUPT', f'Invalid JSON record: {_text(name)}') from error
         valid = (
@@ -288,11 +370,21 @@ class ScriptDbStore:
         return revision
 
     def _write(self, database, name, kind, value, expires=None):
+        if self.script_id:
+            self._replace_payload(database, name, kind, value)
+        return self._write_metadata(database, name, kind, value, expires)
+
+    def _write_metadata(self, database, name, kind, value, expires, *, persist=False):
+        """Advance the tombstone ledger and bind the key to its typed payload."""
+        if (self.script_id and expires is None and not persist and _text(name).startswith('__')
+                and _text(name) != '__names'):
+            expires = self._expiration(86400)
         revision = self._next_revision(database, name)
+        payload = 'null' if self.script_id else json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         database.execute('INSERT INTO script_store_records(script_id,name,type,value,expires_at,revision) VALUES(?,?,?,?,?,?) '
                          'ON CONFLICT(script_id,name) DO UPDATE SET type=excluded.type,value=excluded.value,'
                          'expires_at=excluded.expires_at,revision=excluded.revision',
-                         (self.script_id, _text(name), kind, json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False), expires, revision))
+                         (self.script_id, _text(name), kind, payload, expires, revision))
         return {'type': kind, 'value': value, 'expiresAt': expires, 'revision': revision}
 
     def _delete(self, database, name):
@@ -385,7 +477,9 @@ class ScriptDbStore:
             row = self._read(database, name)
             if row is None or row['expiresAt'] is None:
                 return 0
-            self._write(database, name, row['type'], row['value'])
+            if self.script_id and self._raw(database, name)[1] != 'null':
+                self._replace_payload(database, name, row['type'], row['value'])
+            self._write_metadata(database, name, row['type'], row['value'], None, persist=True)
             return 1
 
     def ttl(self, name):
@@ -442,13 +536,43 @@ class ScriptDbStore:
             row = self._raw(database, name)
             return self._delete(database, name) if row and row[2] is not None and row[2] <= self._clock() else 0
 
+    def _indexed_hash(self, database, name):
+        """Select a live indexed hash without reconstructing its complete value."""
+        raw = self._raw(database, name)
+        if not self.script_id or not raw or raw[:2] != ('hash', 'null'):
+            return None
+        expires, revision = raw[2:]
+        if not _safe_integer(revision, 1) or expires is not None and not _safe_integer(expires):
+            raise ScriptStorageError('FAST_STORAGE_CORRUPT', f'Invalid hash metadata: {_text(name)}')
+        if expires is not None and expires <= self._clock():
+            return None
+        return self._require_payload(database, name, 'hash'), expires
+
     def hget(self, name, field):
         with self._connection() as database:
+            indexed = self._indexed_hash(database, name)
+            if indexed:
+                row = database.execute('SELECT value FROM store_hashes WHERE script_id=? AND name=? AND field=?',
+                                       (*indexed[0], _text(field))).fetchone()
+                return row[0] if row else None
             row = self._typed(database, name, 'hash')
             return row['value'].get(_text(field)) if row else None
 
     def hset(self, name, field, value):
         with self._connection(True) as database:
+            indexed = self._indexed_hash(database, name)
+            if indexed:
+                location, expires = indexed
+                args = (*location, _text(field))
+                existed = database.execute('SELECT 1 FROM store_hashes WHERE script_id=? AND name=? AND field=?', args).fetchone()
+                if existed:
+                    database.execute('UPDATE store_hashes SET value=? WHERE script_id=? AND name=? AND field=?',
+                                     (_text(value), *args))
+                else:
+                    database.execute('INSERT INTO store_hashes(script_id,name,field,value) VALUES(?,?,?,?)',
+                                     (*args, _text(value)))
+                self._write_metadata(database, name, 'hash', None, expires)
+                return 0 if existed else 1
             row = self._typed(database, name, 'hash')
             values = row['value'] if row else {}
             field = _text(field)
@@ -459,6 +583,17 @@ class ScriptDbStore:
 
     def hdel(self, name, *fields):
         with self._connection(True) as database:
+            indexed = self._indexed_hash(database, name)
+            if indexed:
+                location, expires = indexed
+                count = sum(database.execute('DELETE FROM store_hashes WHERE script_id=? AND name=? AND field=?',
+                                             (*location, _text(field))).rowcount for field in fields)
+                if count:
+                    if database.execute('SELECT 1 FROM store_hashes WHERE script_id=? AND name=? LIMIT 1', location).fetchone():
+                        self._write_metadata(database, name, 'hash', None, expires)
+                    else:
+                        self._delete(database, name)
+                return count
             row = self._typed(database, name, 'hash')
             if row is None:
                 return 0
@@ -484,11 +619,36 @@ class ScriptDbStore:
             return {field: values[field] for field in sorted(values, key=_lexical)}
 
     def hlen(self, name):
-        return len(self.hgetall(name))
+        with self._connection() as database:
+            indexed = self._indexed_hash(database, name)
+            if indexed:
+                return database.execute('SELECT count(*) FROM store_hashes WHERE script_id=? AND name=?',
+                                        indexed[0]).fetchone()[0]
+            return len(self.hgetall(name))
 
     def hscan(self, name, cursor=0, *options):
-        values, parsed = self.hgetall(name), _scan_options(options)
+        parsed = _scan_options(options)
         expression = _glob(parsed['match'])
+        with self._connection() as database:
+            indexed = self._indexed_hash(database, name)
+            if indexed:
+                try:
+                    start = max(0, int(float(cursor)))
+                except (TypeError, ValueError, OverflowError):
+                    start = 0
+                rows = database.execute('SELECT field,value FROM store_hashes WHERE script_id=? AND name=? '
+                                        'ORDER BY field', indexed[0])
+                page, count = [], 0
+                for field, value in rows:
+                    if not expression.match(field):
+                        continue
+                    if count >= start + parsed['count']:
+                        return [str(count), page]
+                    if count >= start:
+                        page.extend((field, value))
+                    count += 1
+                return ['0', page]
+            values = self.hgetall(name)
         next_cursor, fields = _scan([field for field in values if expression.match(field)], cursor, parsed['count'])
         return [next_cursor, [item for field in fields for item in (field, values[field])]]
 

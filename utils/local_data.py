@@ -220,7 +220,9 @@ class LocalDataStore:
 
     def keys(self, pattern='*'):
         with self._open() as database:
-            names = [row[0] for row in database.execute('SELECT name FROM store_keys ORDER BY name')]
+            scoped = any(row[1] == 'script_id' for row in database.execute('PRAGMA table_info(store_keys)'))
+            where = 'WHERE script_id IS NULL ' if scoped else ''
+            names = [row[0] for row in database.execute('SELECT name FROM store_keys ' + where + 'ORDER BY name')]
             regex = self._glob(pattern)
             return [name for name in names if not self._cleanup(database, name) and self._key_type(database, name) and regex.match(name)]
 
